@@ -24,7 +24,9 @@
 
 ## 爪印无线按钮传感器
 
-[蓝牙协议 V1.1](paw-prints/README_CN.md)
+[蓝牙协议 V1.1](paw-prints/v1.1/README_CN.md)
+
+[蓝牙协议 V2.0](paw-prints/v2/README_CN.md)
 
 [外部电压检测的解释与使用示例](paw-prints/extvoltageinput/README_CN.md)
 
@@ -37,6 +39,8 @@
 [蓝牙协议 V1](opossum-vibrate-controller/README_CN.md)
 
 ## 更新日志
+
+2026/12/22 -> 新增爪印无线按钮传感器 V2.0 协议，按版本整理爪印文档
 
 2026/10/16 -> 新增英文文档
 

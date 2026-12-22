@@ -22,7 +22,8 @@ This repository shares the Bluetooth protocols for selected DG-LAB devices. Use 
 
 ## Pawprint Wireless Button Sensor
 
-- [Bluetooth Protocol V1.1](paw-prints/README.md)
+- [Bluetooth Protocol V1.1](paw-prints/v1.1/README.md)
+- [Bluetooth Protocol V2.0](paw-prints/v2/README.md)
 - [External Voltage Detection: Explanation and Examples](paw-prints/extvoltageinput/README.md)
 
 ## Civet Edging Sensor
@@ -35,6 +36,7 @@ This repository shares the Bluetooth protocols for selected DG-LAB devices. Use 
 
 ## Changelog
 
+- 2026/12/22: Added the Pawprint V2.0 protocol and organized the Pawprint documentation by version.
 - 2026/10/16: Added English documentation.
 - 2026/10/15: Corrected errors in the Civet, Coyote, and Pawprint protocol documentation and examples.
 - 2026/06/11: Added the Pawprint V1.1 Bluetooth protocol and additional Opossum commands.
