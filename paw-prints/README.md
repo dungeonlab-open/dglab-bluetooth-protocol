@@ -32,6 +32,8 @@ The 50 command sets the main indicator color and interaction trigger mode, or en
 0x50 (1-byte command header) + xx (1-byte indicator color) + xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (15-byte trigger mode configuration)
 ```
 
+The 0x03 random delay bounds and reaction time, the 0x04 cooldown, and the 0x05 acceleration threshold are unsigned 2-byte integers in big-endian order (high byte first). For example, 600 (0x0258) is encoded as `02 58`.
+
 #### Trigger Mode Configuration Layout
 
 ```
@@ -95,7 +97,7 @@ xx (1-byte parameter increase on activation) +
 // reaction time = 10 seconds; parameter +20 on activation;
 // increase time = 20 seconds (12.75/s); parameter -50 on deactivation;
 // subsequent decrease time = 20 seconds (12.75/s).
-HEX = `50010307001E0032000A14143214000000`
+HEX = `50010307001E0032000A14321414000000`
 ```
 
 ##### Probability Trigger
@@ -157,12 +159,35 @@ xx (1-byte parameter mapping range) +
 |-------------------------|---------|-------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Trigger event ID        | 1 byte  | 1–24  | Included in the event report when the voltage is outside the target range.                                                                                                                                                                                                                                                                                                                                                                            |
 | Internal pull-up        | 1 byte  | 0–1   | 0: high level; 1: high impedance. High level enables an internal 3.3 V pull-up through a 10 kΩ resistor, with a 4.8 kΩ resistor to ground. With no external resistor, the input is approximately 1.07 V. Connect a variable resistor between the detection pin and ground to detect resistance changes.                                                                                                                                               |
-| Target voltage range    | 2 bytes | 0–255 | Lower and upper bounds, one byte each. Values 0–255 map to 0.00–2.10 V. Voltage = `input <= 232 ? Round(input / 8) * 0.07 V : 2.1 V`.                                                                                                                                                                                                                                                                                                                 |
-| Parameter mapping range | 1 byte  | 0–255 | Values 0–255 map to 0.00–2.10 V. For a target range of 0.49–1.47 V and a mapping range of 0.49 V, the parameter is 0 at the upper bound (1.47 V), reaching its maximum at ≥1.96 V (1.47 + 0.49 V). The same applies below the lower bound (0.49 V). For voltages X closer than 0.49 V to either bound (0 < X < 0.49 or 1.47 < X < 1.96), the parameter maps linearly to 0–2.1. Formula: parameter = (X − parameter mapping range value) / 0.49 * 2.1. |
+| Target voltage range    | 2 bytes | 0–255 per byte | Lower and upper target voltage bounds, one byte each, in that order. See the voltage conversion below. |
+| Parameter mapping range | 1 byte  | 0–255 | Outside the target voltage range, the parameter increases linearly with the voltage's distance from the nearest threshold and reaches its maximum when that distance reaches the mapping range. See the voltage conversion below. |
+
+The lower bound, upper bound, and parameter mapping range are each protocol values from 0 to 255. Each value is converted to voltage in volts using the same formula:
+
+```TypeScript
+const voltage = value <= 232
+  ? Number((Math.round(value / 8) * 0.07).toFixed(2))
+  : 2.1;
+```
+
+Some conversion examples:
+
+| Protocol value | Voltage |
+|----------------|-------------|
+| 0–3 | 0 V |
+| 4–11 | 0.07 V |
+| 52–59 | 0.49 V |
+| 164–171 | 1.47 V |
+| 228–232 | 2.03 V |
+| 233–255 | 2.1 V |
+
+Several protocol values can correspond to the same voltage. Write the selected raw values in the command. For example, target bounds `0x38` and `0xA8` with mapping range `0x38` correspond to `0.49–1.47 V` and `0.49 V`, respectively.
+
+**Parameter mapping range example:** Set the target voltage range to `0.49–1.47 V` and the parameter mapping range to `0.49 V`. At the upper bound of `1.47 V`, the parameter is 0. Above that bound, the parameter increases linearly with the voltage difference and reaches its maximum of 255 at or above `1.96 V` (1.47 V + 0.49 V). Below the lower bound, the same rule applies: the parameter is 0 at `0.49 V`, increases linearly as voltage decreases, and reaches 255 at `0 V`.
 
 ```TypeScript
 // External voltage trigger: event ID = 7; high-level mode;
-// target voltage range = 1.3–1.8 V; parameter mapping range = 0.8 V.
+// target voltage range = 1.33–1.82 V; parameter mapping range = 0.77 V.
 HEX = `50010F070098D058000000000000000000`
 ```
 
@@ -184,7 +209,7 @@ Acceleration/angle detection has two mutually exclusive submodes:
 ```
 0x05 (1-byte trigger mode) +
 xx (1-byte press/release event ID) +
-xx (1-byte packed settings: press/release mode + acceleration/angle submode + activation debounce + deactivation debounce) +
+xx (1-byte packed settings: deactivation debounce + activation debounce + acceleration/angle submode + press/release mode, from high to low bits) +
 xx (1-byte press/release parameter increase rate while active) +
 xx (1-byte press/release parameter decrease on deactivation) +
 xx (1-byte press/release parameter decrease rate after deactivation) +
@@ -196,19 +221,21 @@ xx (1-byte acceleration/angle parameter mapping range)
 
 | Field                                                    | Size    | Range                | Description                                                                                                                                                                                                               |
 |----------------------------------------------------------|---------|----------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Press/release event ID                                   | 1 byte  | 1–24                 | A valid ID enables press/release detection. Included in the activation report.                                                                                                                                            |
-| Packed settings: press/release mode (highest bit)        | 1 bit   | 0–1                  | 0b0: trigger on press; 0b1: trigger on release.                                                                                                                                                                           |
-| Packed settings: acceleration/angle submode              | 1 bit   | 0–1                  | 0b0: acceleration; 0b1: angle.                                                                                                                                                                                            |
-| Packed settings: activation debounce                     | 3 bits  | 0–7                  | Values 0–7 map to 0–0.7 seconds. The reading must remain outside the threshold range for this long before activation is reported.                                                                                         |
-| Packed settings: deactivation debounce (lowest bits)     | 3 bits  | 0–7                  | Values 0–7 map to 0–0.7 seconds. The reading must remain inside the threshold range for this long before deactivation is reported.                                                                                        |
+| Press/release event ID                                   | 1 byte  | 0–24                 | 0x00 disables press/release detection; an ID from 1–24 enables it and is included in the activation report.                                                                                                               |
+| Packed settings: deactivation debounce (bits 7–5)        | 3 bits  | 0–7                  | Values 0–7 map to 0–0.7 seconds. The reading must remain inside the threshold range for this long before deactivation is reported.                                                                                        |
+| Packed settings: activation debounce (bits 4–2)          | 3 bits  | 0–7                  | Values 0–7 map to 0–0.7 seconds. The reading must remain outside the threshold range for this long before activation is reported.                                                                                         |
+| Packed settings: acceleration/angle submode (bit 1)       | 1 bit   | 0–1                  | 0b0: acceleration; 0b1: angle.                                                                                                                                                                                            |
+| Packed settings: press/release mode (bit 0)              | 1 bit   | 0–1                  | 0b0: trigger on press; 0b1: trigger on release.                                                                                                                                                                           |
 | Press/release parameter increase rate while active       | 1 byte  | 0–120                | Time to rise from 0 to 255. Values 0 or >120 disable continuous increases; 1–60 mean 1–60 seconds; 61–120 mean 1–60 minutes. Each change is reported. For example, 40 means 40 seconds (6.375 units/s).                   |
 | Press/release parameter decrease on deactivation         | 1 byte  | 0–255                | Immediately subtracts this amount when the trigger clears and reports the updated parameter.                                                                                                                              |
 | Press/release parameter decrease rate after deactivation | 1 byte  | 0–120                | Time to fall from 255 to 0. Values 0 or >120 disable continuous decreases; 1–60 mean 1–60 seconds; 61–120 mean 1–60 minutes. Each change is reported. For example, 40 means 40 seconds (6.375 units/s).                   |
 | Press/release parameter increase on activation           | 1 byte  | 0–255                | Immediately adds this amount on activation and includes the updated value in the report.                                                                                                                                  |
-| Acceleration/angle event ID                              | 1 byte  | 1–24                 | A valid ID enables acceleration/angle detection. Included in the activation report.                                                                                                                                       |
+| Acceleration/angle event ID                              | 1 byte  | 0–24                 | 0x00 disables acceleration/angle detection; an ID from 1–24 enables it and is included in the activation report.                                                                                                          |
 | Acceleration threshold settings                          | 6 bytes | Acceleration submode | 1-byte detection mode: 0x00 triggers below the threshold; 0x01 triggers above it. Next: a 2-byte threshold, range 0–400. Detection applies to overall motion, without a specified direction. Final 3 bytes: 0x00 padding. |
 | XYZ angle threshold ranges                               | 6 bytes | Angle submode        | Two bytes per axis, in X, Y, Z order: 1-byte lower bound and 1-byte upper bound, each in −128–127. See the rules below.                                                                                                   |
 | Acceleration/angle parameter mapping range               | 1 byte  | 0–255                | For example, with activation above an acceleration threshold of 10 and a mapping range of 20, the parameter is 0 at 10, 255 at ≥30, and `(X-10) / 20 * 255` for 10 < X < 30.                                              |
+
+Calculate the packed settings byte as `(deactivation debounce << 5) | (activation debounce << 2) | (acceleration/angle submode << 1) | press/release mode`.
 
 Angle threshold rules, applied independently to each axis:
 
@@ -216,6 +243,8 @@ Angle threshold rules, applied independently to each axis:
 2. A lower bound of −128 enables only the check for values above the upper bound.
 3. An upper bound of 127 enables only the check for values below the lower bound.
 4. A range of −128 to 127 disables detection on that axis.
+
+Each angle threshold is a signed 1-byte integer in two's-complement form. The table and examples use protocol values. The Web interface displays ordinary thresholds as twice their protocol values; the no-detection boundary values follow the rules above.
 
 ```TypeScript
 // 1. Press/release: event ID = 20; trigger on release;
@@ -226,18 +255,18 @@ Angle threshold rules, applied independently to each axis:
 // parameter mapping range = 100.
 // 3. Angle: event ID = 5; X range = [10, 50]; Y = [20, 30]; Z = [40, 60];
 // parameter mapping range = 120; activation debounce = 3 (0.3 s);
-// deactivation debounce = 6 (0.6 s); parameter mapping range = 100.
+// deactivation debounce = 6 (0.6 s).
 
 // Enable configuration 1.
-HEX = `50010514${Number.parseInt ('10000000', 2).toString (16)} 143214140000000000000000`
+HEX = `5001051401143214140000000000000000`
 // Enable configuration 2.
-HEX = `50010500${Number.parseInt ('00011110', 2).toString (16)} 000000000A01006400000064`
+HEX = `50010500CC000000000A01006400000064`
 // Enable configuration 3.
-HEX = `50010500${Number.parseInt ('01011110', 2).toString (16)} 00000000050A32141E283C78`
+HEX = `50010500CE00000000050A32141E283C78`
 // Enable configurations 1 and 2.
-HEX = `50010514${Number.parseInt ('10011110', 2).toString (16)} 143214140A01006400000064`
+HEX = `50010514CD143214140A01006400000064`
 // Enable configurations 1 and 3.
-HEX = `50010514${Number.parseInt ('11011110', 2).toString (16)} 14321414050A32141E283C78`
+HEX = `50010514CF14321414050A32141E283C78`
 // Configurations 2 and 3 are mutually exclusive acceleration/angle submodes.
 ```
 
@@ -297,7 +326,7 @@ All Pawprint data is returned through notifications on `0x180C -> 0x150B`. Subsc
 Sent after a 50 command is written or when the battery level changes.
 
 ```
-0x51 (1-byte message header) + xx (1-byte main indicator color) + xx (1-byte device type: Pawprint V1.1 = 0x03) + xx (1-byte battery level)
+0x51 (1-byte message header) + xx (1-byte main indicator color) + xx (1-byte device type: Pawprint V1.1 = 0x03) + xx (1-byte battery percentage, 0–100)
 ```
 
 ### 5A Message
@@ -352,8 +381,8 @@ xxxxxxxx (4-byte Y-axis threshold range: 2-byte lower bound, 2-byte upper bound)
 xxxxxxxx (4-byte Z-axis threshold range: 2-byte lower bound, 2-byte upper bound) +
 ```
 
-> 1. Each threshold is a signed 2-byte value.
-> 2. Divide each reported threshold by 2 before using it.
+> 1. Each threshold is a signed 2-byte two's-complement integer in big-endian order (high byte first).
+> 2. To convert reported thresholds to 0x05 angle thresholds, the Web implementation divides each value by 2 and truncates toward zero. For example, −3 divided by 2 becomes −1.
 > 3. Clamp the divided values to the valid range of −128 to 127.
 
 ## Additional Notes
