@@ -8,11 +8,8 @@ English | [简体中文](README_CN.md)
 
 </div>
 
-**DG-LAB** devices are enjoyed by users around the world. Many in our community want to integrate them into a wider range of creative, flexible, and personalized experiences.
-
-This repository shares the Bluetooth protocols for selected DG-LAB devices. Use the language, framework, or approach of your choice to integrate these devices into your own projects.
-
-> These protocols are published to give DG-LAB enthusiasts more freedom to use their devices. Commercial use of this content requires prior authorization. For commercial partnerships, [contact us](https://www.dungeon-lab.com). For technical questions, contact QQ [3849540080](tencent://message/?site=qq&menu=yes&uin=3849540080) (**questions about the published protocols and related development only**).
+> [!IMPORTANT]
+> For information on commercial use, safety guidance, and responsibilities related to this project, see the [DG-LAB Open Protocols and Open-Source Projects: Commercial Use and Safety Notice](https://github.com/dungeonlab-open/.github/blob/main/DG-LAB_LICENSE.md).
 
 ## Coyote Stimulator
 
