@@ -2,7 +2,7 @@
 
 [简体中文](example_cn.md)
 
-The data below represents a single channel. Assemble the complete data for channels A and B according to the Bluetooth protocol before use.
+The data below represents a single channel. Write it to characteristic `0x1506` for channel A or `0x1505` for channel B.
 
 ### Breathing
 

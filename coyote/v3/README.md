@@ -20,7 +20,7 @@ Wireless sensor: `47L120100`
 
 ### Overview
 
-Coyote contains two independent pulse generators, one for each channel (A and B). Each generator is controlled by its channel intensity and Pulse data. Six parameters determine its output: channel intensity, channel intensity soft limit, Pulse frequency, Pulse intensity, Frequency Balance Parameter 1, and Frequency Balance Parameter 2.
+Coyote contains two independent pulse generators, one for each channel (A and B). Each generator is controlled by its channel intensity and Pulse data. Six parameters determine its output: channel intensity, channel intensity soft limit, Pulse frequency, Pulse intensity, Pulse frequency balance, and Pulse intensity balance.
 
 ### Bluetooth Commands
 
@@ -28,7 +28,7 @@ Unlike V2, this protocol does not require byte-order conversion.
 
 #### B0 Command
 
-The B0 command updates channel intensity and Pulse data. Send this 20-byte command every 100 Ms. Both channels are included in the same command.
+The B0 command updates channel intensity and Pulse data. Send this 20-byte command every 100 ms. Both channels are included in the same command.
 
 ```
 0xB0 (1-byte command header) + sequence number (4 bits) + intensity interpretation mode (4 bits) + channel A intensity setting (1 byte) + channel B intensity setting (1 byte) + 4 channel A Pulse frequency values (4 bytes) + 4 channel A Pulse intensity values (4 bytes) + 4 channel B Pulse frequency values (4 bytes) + 4 channel B Pulse intensity values (4 bytes)
@@ -79,27 +79,29 @@ Each example below starts with channel A at intensity 10:
 
 Each Pulse frequency value occupies one byte and ranges from 10 to 240. Each Pulse intensity value occupies one byte and ranges from 0 to 100.
 
-Every B0 command contains four frequency/intensity pairs per channel. Each pair represents 25 ms of output, so four pairs cover 100 Ms. If any value for a channel is out of range, the device discards all four pairs for that channel.
+Every B0 command contains four frequency/intensity pairs per channel. Each pair represents 25 ms of output, so four pairs cover 100 ms. If any value for a channel is out of range, the device discards all four pairs for that channel.
 
 Your application can use Pulse frequency values from 10 to 1000, then convert them to the transmitted range as follows:
 
 ```
-Input range: 10–1000
+Input: integers from 10 to 1000; round the result down
 pulseFrequency = when (inputValue) {
     in 10..100 -> {
         inputValue
     }
     in 101..600 -> {
-        (inputValue - 100)/5 + 100
+        floor((inputValue - 100)/5 + 100)
     }
     in 601..1000 -> {
-        (inputValue - 600)/10 + 200
+        floor((inputValue - 600)/10 + 200)
     }
     else -> {
         10
     }
 }
 ```
+
+`floor` rounds down. For example, input 101 gives a Pulse frequency of 100, and input 601 gives 200.
 
 For example, for channel A:
 
@@ -118,17 +120,21 @@ The 7-byte BF command sets the channel intensity soft limits, Pulse frequency ba
 0xBF (1-byte command header) + channel A/B intensity soft limits (2 bytes) + channel A/B Pulse frequency balance parameters (2 bytes) + channel A/B Pulse intensity balance parameters (2 bytes)
 ```
 
+Each two-byte group is ordered channel A, then channel B.
+
+> For example, with channel A/B intensity soft limits of 150/30, Pulse frequency balance parameters of 160/100, and Pulse intensity balance parameters of 0/50, write `BF 96 1E A0 64 00 32`.
+
 ##### Channel Intensity Soft Limit
 
 The soft limit caps the maximum channel intensity and persists across power cycles. Valid values are 0–200; out-of-range values leave the existing limit unchanged.
 
 For example, with limits of 150 for A and 30 for B, the intensities remain within 0–150 and 0–30 respectively, whether changed using a Wheel or a B0 command. Channel intensity cannot exceed its soft limit.
 
-##### Frequency Balance Parameter 1
+##### Pulse Frequency Balance Parameter
 
 The Pulse frequency balance parameter adjusts the relative sensation of low- and high-frequency Pulses at a fixed channel intensity. Higher values produce a stronger throbbing sensation at low frequencies. It ranges from 0 to 255 and persists across power cycles.
 
-##### Frequency Balance Parameter 2
+##### Pulse Intensity Balance Parameter
 
 The Pulse intensity balance parameter adjusts pulse width and the relative sensation of different frequencies at a fixed channel intensity. Higher values make low-frequency Pulses feel stronger. It ranges from 0 to 255 and persists across power cycles.
 
@@ -205,25 +211,25 @@ Example of handling sequence numbers and intensity input for channel A:
 isInputAllowed = true (whether intensity input is currently allowed)
 accumulatedStrengthValueA = 0 (accumulated channel A intensity change not yet written)
 deviceStrengthValueA = 0 (current channel A intensity on the stimulator)
-orderNo = 0 (sequence number)
-inputOrderNo = 0 (sequence number written in B0)
+lastOrderNo = 0 (last nonzero sequence number used)
+orderNo = 0 (sequence number written in this B0)
+inputOrderNo = 0 (sequence number awaiting a response)
 strengthParsingMethod = 0b0000 (intensity interpretation mode)
 strengthSettingValueA = 0 (channel A intensity setting)
 
 Function to process channel A intensity data
 fun strengthDataProcessingA ():Unit {
-    if (isInputAllowed == true) {
+    if (isInputAllowed == true && accumulatedStrengthValueA != 0) {
          strengthParsingMethod = if (accumulatedStrengthValueA > 0){
              0b0100
-         } else if (accumulatedStrengthValueA < 0){
-             0b1000
          } else {
-             0b0000
+             0b1000
          }
-         orderNo += 1
+         lastOrderNo = lastOrderNo % 15 + 1
+         orderNo = lastOrderNo
          inputOrderNo = orderNo
          isInputAllowed = false
-         strengthSettingValueA = abs (accumulatedStrengthValueA)(absolute value)
+         strengthSettingValueA = min(abs(accumulatedStrengthValueA), 200)
          accumulatedStrengthValueA = 0
      } else {
          orderNo = 0
@@ -237,19 +243,21 @@ fun strengthDataCallback (returnOrderNo : Int,returnStrengthValueA : Int):Unit {
     //returnStrengthValueA returned current channel A intensity
 
     deviceStrengthValueA = returnStrengthValueA
-    if (returnOrderNo == inputNo){
+    if (inputOrderNo != 0 && returnOrderNo == inputOrderNo){
          isInputAllowed = true
          strengthParsingMethod = 0b0000
          strengthSettingValueA = 0
          inputOrderNo = 0
      }
 }
-Set channel A intensity to 0
+Set channel A intensity to 0 (call when isInputAllowed is true)
 fun strengthZero ():Unit {
     strengthParsingMethod = 0b1100
     strengthSettingValueA = 0
-    orderNo = 1
+    lastOrderNo = lastOrderNo % 15 + 1
+    orderNo = lastOrderNo
     inputOrderNo = orderNo
+    isInputAllowed = false
 }
 ```
 
@@ -263,53 +271,53 @@ The following steps are chronological; the step numbers do not represent specifi
      BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b0100) + strengthSettingValueA (1) + ......)
 3 -> (100ms cycle) B0 prepare to write
      strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0000) + strengthParsingMethod (0b0000) + strengthSettingValueA (1) + ......)
-3 -> 150B returns channel A intensity
+     BLE WRITE 150A (0xB0 + orderNo (0b0000) + strengthParsingMethod (0b0000) + strengthSettingValueA (0) + ......)
+4 -> 150B returns channel A intensity
      BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (1) + ......)
      returned sequence number = 1, returned channel A intensity = 1
      strengthDataCallback (1,1)
-4 -> Press the channel A intensity '+' button
-     accumulatedStrengthValueA += 1 (value = 1)
 5 -> Press the channel A intensity '+' button
-     accumulatedStrengthValueA += 1 (value = 2)
-6 -> Press the channel A intensity '+' button
-     accumulatedStrengthValueA += 1 (value = 3)
-7 -> (100ms cycle) B0 prepare to write
-     strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b0100) + strengthSettingValueA (3) + ......)
-8 -> Press the channel A intensity '+' button
      accumulatedStrengthValueA += 1 (value = 1)
-9 -> (100ms cycle) B0 prepare to write
+6 -> Press the channel A intensity '+' button
+     accumulatedStrengthValueA += 1 (value = 2)
+7 -> Press the channel A intensity '+' button
+     accumulatedStrengthValueA += 1 (value = 3)
+8 -> (100ms cycle) B0 prepare to write
+     strengthDataProcessingA ()
+     BLE WRITE 150A (0xB0 + orderNo (0b0010) + strengthParsingMethod (0b0100) + strengthSettingValueA (3) + ......)
+9 -> Press the channel A intensity '+' button
+     accumulatedStrengthValueA += 1 (value = 1)
+10-> (100ms cycle) B0 prepare to write
      strengthDataProcessingA ()
      BLE WRITE 150A (0xB0 + orderNo (0b0000) + strengthParsingMethod (0b0000) + strengthSettingValueA (0) + ......)
-10-> 150B returns channel A intensity
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (4) + ......)
-     returned sequence number = 1, returned channel A intensity = 4
-     strengthDataCallback (1,4)
-11-> Press the channel A intensity '+' button
+11-> 150B returns channel A intensity
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (2) + returnStrengthValueA (4) + ......)
+     returned sequence number = 2, returned channel A intensity = 4
+     strengthDataCallback (2,4)
+12-> Press the channel A intensity '+' button
      accumulatedStrengthValueA += 1 (value = 2)
-12-> (100ms cycle) B0 prepare to write
+13-> (100ms cycle) B0 prepare to write
      strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b0100) + strengthSettingValueA (2) + ......)
-13-> Press the channel A intensity '-' button
+     BLE WRITE 150A (0xB0 + orderNo (0b0011) + strengthParsingMethod (0b0100) + strengthSettingValueA (2) + ......)
+14-> Press the channel A intensity '-' button
      accumulatedStrengthValueA -= 1 (value = -1)
-14-> 150B returns channel A intensity
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (6) + ......)
-     returned sequence number = 1, returned channel A intensity = 6
-     strengthDataCallback (1,6)
-15-> (100ms cycle) B0 prepare to write
+15-> 150B returns channel A intensity
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (3) + returnStrengthValueA (6) + ......)
+     returned sequence number = 3, returned channel A intensity = 6
+     strengthDataCallback (3,6)
+16-> (100ms cycle) B0 prepare to write
      strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0010) + strengthParsingMethod (0b1000) + strengthSettingValueA (1) + ......)
-16-> 150B returns channel A intensity
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (2) + returnStrengthValueA (5) + ......)
-     returned sequence number = 2, returned channel A intensity = 5
-     strengthDataCallback (1,5)
-17-> (100ms cycle) B0 prepare to write
+     BLE WRITE 150A (0xB0 + orderNo (0b0100) + strengthParsingMethod (0b1000) + strengthSettingValueA (1) + ......)
+17-> 150B returns channel A intensity
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (4) + returnStrengthValueA (5) + ......)
+     returned sequence number = 4, returned channel A intensity = 5
+     strengthDataCallback (4,5)
+18-> (100ms cycle) B0 prepare to write
      strengthZero ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b1100) + strengthSettingValueA (0) + ......)
-18-> 150B returns channel A intensity
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (0) + ......)
-     returned sequence number = 1, returned channel A intensity = 0
-     strengthDataCallback (1,0)
+     BLE WRITE 150A (0xB0 + orderNo (0b0101) + strengthParsingMethod (0b1100) + strengthSettingValueA (0) + ......)
+19-> 150B returns channel A intensity
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (5) + returnStrengthValueA (0) + ......)
+     returned sequence number = 5, returned channel A intensity = 0
+     strengthDataCallback (5,0)
 ......
 ```

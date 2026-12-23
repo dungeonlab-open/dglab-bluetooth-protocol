@@ -2,19 +2,23 @@
 
 [简体中文](README_CN.md)
 
-| Service UUID | Characteristic UUID |      Properties       |     Name      |  Size   |
-|:------------:|:-------------------:|:---------------------:|:-------------:|:-------:|
-|    0x180A    |       0x1500        |     Read / Notify     | Battery_Level | 1 byte  |
-|    0x180B    |       0x1504        | Read / Write / Notify |    PWM_AB2    | 3 bytes |
-|    0x180B    |       0x1505        |     Read / Write      |    PWM_A34    | 3 bytes |
-|    0x180B    |       0x1506        |     Read / Write      |    PWM_B34    | 3 bytes |
+| Service UUID | Characteristic UUID |      Properties       |      Name       |  Size   |
+|:------------:|:-------------------:|:---------------------:|:---------------:|:-------:|
+|    0x180A    |       0x1500        |     Read / Notify     |  Battery_Level  | 1 byte  |
+|    0x180B    |       0x1504        | Read / Write / Notify |     PWM_AB2     | 3 bytes |
+|    0x180B    |       0x1505        |     Read / Write      |     PWM_B34     | 3 bytes |
+|    0x180B    |       0x1506        |     Read / Write      |     PWM_A34     | 3 bytes |
+|    0x180B    |       0x1507        |         Write         | Strength_Config | 3 bytes |
 
-|     Name      |      Description      | Data layout                                                                                         |
-|:-------------:|:---------------------:|:----------------------------------------------------------------------------------------------------|
-| Battery_Level | Current battery level | 1 byte (integer, 0–100)                                                                             |
-|    PWM_AB2    | Channel A/B intensity | Bits 23–22: reserved; bits 21–11: actual channel A intensity; bits 10–0: actual channel B intensity |
-|    PWM_A34    | Channel B Pulse data  | Bits 23–20: reserved; bits 19–15: Az; bits 14–5: Ay; bits 4–0: Ax                                   |
-|    PWM_B34    | Channel A Pulse data  | Bits 23–20: reserved; bits 19–15: Bz; bits 14–5: By; bits 4–0: Bx                                   |
+|      Name       |           Description           | Data layout                                                                                         |
+|:---------------:|:-------------------------------:|:----------------------------------------------------------------------------------------------------|
+|  Battery_Level  |      Current battery level      | 1 byte (integer, 0–100)                                                                             |
+|     PWM_AB2     |      Channel A/B intensity      | Bits 23–22: reserved; bits 21–11: actual channel A intensity; bits 10–0: actual channel B intensity |
+|     PWM_A34     |      Channel A Pulse data       | Bits 23–20: reserved; bits 19–15: Az; bits 14–5: Ay; bits 4–0: Ax                                   |
+|     PWM_B34     |      Channel B Pulse data       | Bits 23–20: reserved; bits 19–15: Bz; bits 14–5: By; bits 4–0: Bx                                   |
+| Strength_Config | Channel intensity configuration | Write `0A D0 07` to set the intensity step and maximum                                               |
+
+Three-byte intensity and Pulse data are transmitted with the least significant byte first.
 
 ### Bluetooth Name
 
@@ -30,7 +34,13 @@ Coyote contains two independent pulse generators, one for each channel (A and B)
 
 > S: `PWM_AB2` characteristic
 
-The power module controls the pulse voltage, or channel intensity (the number inside the ring in the app). Parameter S ranges from 0 to 2047 and **must not exceed 2047**. Each intensity step in the official app corresponds to an increase of 7: the device value is seven times the displayed value. Writing a new S value changes the channel intensity immediately, and that value remains in effect.
+The power module controls the pulse voltage, or channel intensity, through parameter S. Each channel's S occupies 11 bits and can represent values from 0 to 2047.
+
+Before using the intensity conversion below, write the fixed data `0A D0 07` to `0x180B -> 0x1507`. This sets the intensity step to 10 and the maximum to 2000 (`D0 07` represents 2000 with the least significant byte first).
+
+Use integer channel intensities from 0 to 200. To send an intensity, multiply each channel's value by 10 and place the results in the corresponding S fields of `PWM_AB2`. When receiving intensity data from `PWM_AB2`, divide each channel's S by 10 to obtain its intensity from 0 to 200. Writing a new S value changes the channel intensity immediately, and that value remains in effect.
+
+> For example, channel A intensity 10 and channel B intensity 20 convert to 100 and 200. Write `C8 20 03` to `0x1504`.
 
 ### Pulse Control Module (X, Y, Z)
 
@@ -50,17 +60,20 @@ Coyote divides each second into 1,000 milliseconds and can generate one electric
 
 ```
 Frequency = X + Y
-Actual pulse frequency = Frequency / 1000
+Pulse group period (seconds) = Frequency / 1000
+Pulse group repetition frequency (Hz) = 1000 / Frequency
 ```
 
-`Frequency` describes the relationship between X and Y and ranges from 10 to 1000. Use it to calculate suitable X and Y values. The recommended ratio is given by:
+`Frequency` is the pulse group period in milliseconds and can be used to calculate X and Y. The recommended range is integers from 10 to 1000. For example, `Frequency = 10` gives a 10 ms period and a repetition frequency of 100 Hz; `Frequency = 100` gives a 100 ms period and 10 Hz.
+
+The following reference formula calculates integer X and Y values:
 
 <div id="gongshi"><pre>
-X = ((Frequency / 1000)^ 0.5) * 15
+X = max(1, floor(((Frequency / 1000)^0.5) * 15))
 Y = Frequency - X
 </pre></div>
 
-This ratio provides the best results. If X:Y exceeds 1:9 (for example, `[8,2]`), the overall sensation becomes weaker.
+`floor` rounds down, and 15 is a reference coefficient that can be adjusted for the Pulse. If X:Y exceeds 1:9 (for example, `[8,2]`), the overall sensation becomes weaker.
 
 ### Pulse Width
 

@@ -20,7 +20,7 @@
 
 ### 基本原理
 
-郊狼内置了两组独立的脉冲生成模块，分别对应 A，B 两个通道。<br /> 每组脉冲生成模块由通道强度和通道波形数据两部分构成。<br /> 通过通道强度，通道强度软上限，波形频率，波形强度，频率平衡参数 1，频率平衡参数 2 六个变量来控制脉冲生成模块
+郊狼内置了两组独立的脉冲生成模块，分别对应 A，B 两个通道。<br /> 每组脉冲生成模块由通道强度和通道波形数据两部分构成。<br /> 通过通道强度，通道强度软上限，波形频率，波形强度，波形频率平衡参数，波形强度平衡参数六个变量来控制脉冲生成模块
 
 ### 蓝牙指令
 
@@ -60,22 +60,24 @@ B0 指令写入通道强度变化和通道波形数据，指令数据长度为 2
 另外对于通道波形频率，在您的程序中可以将值范围限制在 (10 ~ 1000), 然后通过以下算法换算为要发送的通道波形频率：
 
 ```
-输入值范围 (10 ~ 1000)
+输入值为 (10 ~ 1000) 的整数，计算结果向下取整
 波形频率 = when (输入值){
     in 10..100 -> {
         输入值
     }
     in 101..600 -> {
-        (输入值 - 100)/5 + 100
+        floor((输入值 - 100)/5 + 100)
     }
     in 601..1000 -> {
-        (输入值 - 600)/10 + 200
+        floor((输入值 - 600)/10 + 200)
     }
     else -> {
         10
     }
 }
 ```
+
+其中 floor 表示向下取整。例如输入值为 101 时，波形频率为 100；输入值为 601 时，波形频率为 200。
 
 > e.g<br /> 以下举例 A 通道波形数据 < br />1. 波形频率 4 条 ={10,10,20,30}，波形强度 ={0,5,10,50}，B0 指令输入后，A 通道正常输出波形 < br />2. 波形频率 4 条 ={10,10,20,30}，波形强度 ={0,5,10,101}，B0 指令输入后，A 通道放弃全部 4 组数据，不输出波形
 
@@ -91,17 +93,21 @@ BF 指令写入脉冲主机的通道强度软上限 + 波形频率平衡参数 +
 0xBF (1byte 指令 HEAD)+AB 两通道强度软上限 (2bytes)+AB 两通道波形频率平衡参数 (2bytes)+AB 两通道波形强度平衡参数 (2bytes)
 ```
 
+每组 2 字节均按 A 通道、B 通道的顺序排列。
+
+> e.g<br />A、B 通道强度软上限分别为 150、30，波形频率平衡参数分别为 160、100，波形强度平衡参数分别为 0、50，写入 `BF 96 1E A0 64 00 32`。
+
 ##### 通道强度软上限
 
 通道强度软上限可以限制脉冲主机通道强度能达到的最大值，并且该设置断电保存，值范围 (0~ 200)，输入范围外的值则不会修改软上限。
 假设设置 AB 通道软上限为 150 和 30，那么通过拨动滚轮或 B0 指令无论如何修改强度，A 通道的通道强度只会在范围 (0 ~ 150),B 通道的通道强度只会在范围 (0 \~ 30)，脉冲主机的通道强度一定不会超过软上限。
 
-##### 频率平衡参数 1
+##### 波形频率平衡参数
 
 波形频率平衡参数会调整波形高低频的感受，并且该设置断电保存，值范围 (0 \~ 255)
 本参数控制固定通道强度下，不同频率波形的相对体感强度。值越大，低频波形冲击感越强。
 
-##### 频率平衡参数 2
+##### 波形强度平衡参数
 
 波形强度平衡参数会调整波形脉冲宽度，并且该设置断电保存，值范围 (0 \~ 255)
 本参数控制固定通道强度下，不同频率波形的相对体感强度。值越大，低频波形刺激越强。
@@ -179,25 +185,25 @@ BF 指令写入脉冲主机的通道强度软上限 + 波形频率平衡参数 +
 isInputAllowed = true (当前是否允许输入强度)
 accumulatedStrengthValueA = 0 (A 通道未写入的累计强度变化值)
 deviceStrengthValueA = 0 (脉冲主机当前 A 通道强度值)
-orderNo = 0 (序列号)
-inputOrderNo = 0 (B0 写入的序列号)
+lastOrderNo = 0 (上一次使用的非零序列号)
+orderNo = 0 (本次 B0 写入的序列号)
+inputOrderNo = 0 (等待回应的序列号)
 strengthParsingMethod = 0b0000 (强度值解读方式)
 strengthSettingValueA = 0 (A 通道强度设定值)
 
 A 通道强度相关数据处理函数
 fun strengthDataProcessingA ():Unit {
-    if (isInputAllowed == true) {
+    if (isInputAllowed == true && accumulatedStrengthValueA != 0) {
          strengthParsingMethod = if (accumulatedStrengthValueA > 0){
              0b0100
-         } else if (accumulatedStrengthValueA < 0){
-             0b1000
          } else {
-             0b0000
+             0b1000
          }
-         orderNo += 1
+         lastOrderNo = lastOrderNo % 15 + 1
+         orderNo = lastOrderNo
          inputOrderNo = orderNo
          isInputAllowed = false
-         strengthSettingValueA = abs (accumulatedStrengthValueA)(取绝对值)
+         strengthSettingValueA = min(abs(accumulatedStrengthValueA), 200)
          accumulatedStrengthValueA = 0
      } else {
          orderNo = 0
@@ -211,19 +217,21 @@ fun strengthDataCallback (returnOrderNo : Int,returnStrengthValueA : Int):Unit {
     //returnStrengthValueA 返回脉冲主机当前 A 通道强度
 
     deviceStrengthValueA = returnStrengthValueA
-    if (returnOrderNo == inputNo){
+    if (inputOrderNo != 0 && returnOrderNo == inputOrderNo){
          isInputAllowed = true
          strengthParsingMethod = 0b0000
          strengthSettingValueA = 0
          inputOrderNo = 0
      }
 }
-A 通道强度设置 0
+A 通道强度设置 0（isInputAllowed 为 true 时调用）
 fun strengthZero ():Unit {
     strengthParsingMethod = 0b1100
     strengthSettingValueA = 0
-    orderNo = 1
+    lastOrderNo = lastOrderNo % 15 + 1
+    orderNo = lastOrderNo
     inputOrderNo = orderNo
+    isInputAllowed = false
 }
 ```
 
@@ -237,53 +245,53 @@ fun strengthZero ():Unit {
      BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b0100) + strengthSettingValueA (1) + ......)
 3 -> (100ms 周期) B0 准备写入
      strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0000) + strengthParsingMethod (0b0000) + strengthSettingValueA (1) + ......)
-3 -> 150B 返回 A 通道强度值
+     BLE WRITE 150A (0xB0 + orderNo (0b0000) + strengthParsingMethod (0b0000) + strengthSettingValueA (0) + ......)
+4 -> 150B 返回 A 通道强度值
      BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (1) + ......)
      返回的序列号 = 1，返回的 A 通道强度 = 1
      strengthDataCallback (1,1)
-4 -> 按下 A 通道强度‘+’按钮
-     accumulatedStrengthValueA += 1 (值 = 1)
 5 -> 按下 A 通道强度‘+’按钮
-     accumulatedStrengthValueA += 1 (值 = 2)
-6 -> 按下 A 通道强度‘+’按钮
-     accumulatedStrengthValueA += 1 (值 = 3)
-7 -> (100ms 周期) B0 准备写入
-     strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b0100) + strengthSettingValueA (3) + ......)
-8 -> 按下 A 通道强度‘+’按钮
      accumulatedStrengthValueA += 1 (值 = 1)
-9 -> (100ms 周期) B0 准备写入
+6 -> 按下 A 通道强度‘+’按钮
+     accumulatedStrengthValueA += 1 (值 = 2)
+7 -> 按下 A 通道强度‘+’按钮
+     accumulatedStrengthValueA += 1 (值 = 3)
+8 -> (100ms 周期) B0 准备写入
+     strengthDataProcessingA ()
+     BLE WRITE 150A (0xB0 + orderNo (0b0010) + strengthParsingMethod (0b0100) + strengthSettingValueA (3) + ......)
+9 -> 按下 A 通道强度‘+’按钮
+     accumulatedStrengthValueA += 1 (值 = 1)
+10-> (100ms 周期) B0 准备写入
      strengthDataProcessingA ()
      BLE WRITE 150A (0xB0 + orderNo (0b0000) + strengthParsingMethod (0b0000) + strengthSettingValueA (0) + ......)
-10-> 150B 返回 A 通道强度值
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (4) + ......)
-     返回的序列号 = 1，返回的 A 通道强度 = 4
-     strengthDataCallback (1,4)
-11-> 按下 A 通道强度‘+’按钮
+11-> 150B 返回 A 通道强度值
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (2) + returnStrengthValueA (4) + ......)
+     返回的序列号 = 2，返回的 A 通道强度 = 4
+     strengthDataCallback (2,4)
+12-> 按下 A 通道强度‘+’按钮
      accumulatedStrengthValueA += 1 (值 = 2)
-12-> (100ms 周期) B0 准备写入
+13-> (100ms 周期) B0 准备写入
      strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b0100) + strengthSettingValueA (2) + ......)
-13-> 按下 A 通道强度‘-’按钮
+     BLE WRITE 150A (0xB0 + orderNo (0b0011) + strengthParsingMethod (0b0100) + strengthSettingValueA (2) + ......)
+14-> 按下 A 通道强度‘-’按钮
      accumulatedStrengthValueA -= 1 (值 = -1)
-14-> 150B 返回 A 通道强度值
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (6) + ......)
-     返回的序列号 = 1，返回的 A 通道强度 = 6
-     strengthDataCallback (1,6)
-15-> (100ms 周期) B0 准备写入
+15-> 150B 返回 A 通道强度值
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (3) + returnStrengthValueA (6) + ......)
+     返回的序列号 = 3，返回的 A 通道强度 = 6
+     strengthDataCallback (3,6)
+16-> (100ms 周期) B0 准备写入
      strengthDataProcessingA ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0010) + strengthParsingMethod (0b1000) + strengthSettingValueA (1) + ......)
-16-> 150B 返回 A 通道强度值
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (2) + returnStrengthValueA (5) + ......)
-     返回的序列号 = 2，返回的 A 通道强度 = 5
-     strengthDataCallback (1,5)
-17-> (100ms 周期) B0 准备写入
+     BLE WRITE 150A (0xB0 + orderNo (0b0100) + strengthParsingMethod (0b1000) + strengthSettingValueA (1) + ......)
+17-> 150B 返回 A 通道强度值
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (4) + returnStrengthValueA (5) + ......)
+     返回的序列号 = 4，返回的 A 通道强度 = 5
+     strengthDataCallback (4,5)
+18-> (100ms 周期) B0 准备写入
      strengthZero ()
-     BLE WRITE 150A (0xB0 + orderNo (0b0001) + strengthParsingMethod (0b1100) + strengthSettingValueA (0) + ......)
-18-> 150B 返回 A 通道强度值
-     BLE NOTIFY 150B (0xB1 + returnOrderNo (1) + returnStrengthValueA (0) + ......)
-     返回的序列号 = 1，返回的 A 通道强度 = 0
-     strengthDataCallback (1,0)
+     BLE WRITE 150A (0xB0 + orderNo (0b0101) + strengthParsingMethod (0b1100) + strengthSettingValueA (0) + ......)
+19-> 150B 返回 A 通道强度值
+     BLE NOTIFY 150B (0xB1 + returnOrderNo (5) + returnStrengthValueA (0) + ......)
+     返回的序列号 = 5，返回的 A 通道强度 = 0
+     strengthDataCallback (5,0)
 ......
 ```
